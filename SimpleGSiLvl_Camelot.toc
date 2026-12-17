@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Simple GS & iLvl
+## Notes: Shows a player's GearScore and item level in their tooltip. Nothing else.
+## Author: Marris
+## Version: @project-version@
+## IconTexture: Interface\AddOns\SimpleGSiLvl\Media\icon
+## SavedVariables: SimpleGSiLvlDB
+
+SimpleGSiLvl.lua

@@ -1,0 +1,5 @@
+package-as: SimpleGSiLvl
+manual-changelog: CHANGELOG.txt
+
+ignore:
+  - Promo
