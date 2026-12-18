@@ -1,6 +1,6 @@
 **Simple GS & iLvl** adds two lines to a player's tooltip: their GearScore and their item level. That's all it does.
 
-I liked seeing GearScore in TacoTip, but it does a lot more than I wanted, so I made this. The GearScore uses the same formula as TacoTip.
+Other addons did too much for me, so I made this one. The GearScore is based on the original GearScoreLite by Mirrikat45.
 
 Other players have to be close enough to inspect, and their lines show up a moment after you hover them.
 
