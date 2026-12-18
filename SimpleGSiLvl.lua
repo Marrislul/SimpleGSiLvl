@@ -33,9 +33,9 @@ end
 ---------------------------------------------------------------------------
 -- GearScore
 --
--- The classic GearScore formula (GearScoreLite), with the extra curve for
--- vanilla-level epics that TacoTip uses, so the numbers line up with what
--- players already know from TacoTip.
+-- Based on the original GearScoreLite by Mirrikat45, with a separate curve
+-- for epics below item level 100, so the numbers line up with what players
+-- know from other GearScore addons today.
 ---------------------------------------------------------------------------
 
 -- How much each kind of item counts.
@@ -127,8 +127,26 @@ local function ItemFacts(link)
     return { quality = quality, level = level or 0, equipLoc = equipLoc }
 end
 
--- links: slot -> item link. Returns GearScore and average item level, or nil
--- if an item isn't loaded yet (unless partial is set: then it's skipped).
+-- The numbers are colored like items: gray, blue or purple.
+-- Blue starts where a full set of item level 55 dungeon blues ends up.
+-- Purple starts about halfway between the best gear from before the raids and
+-- a full set from the first raids. Low-level epics never score that high, so
+-- wearing enough epics gives purple too.
+local BLUE_FROM = 680
+local PURPLE_FROM = 850
+local PURPLE_EPICS = 8
+
+local GRAY, BLUE, PURPLE = "|cff9d9d9d", "|cff0070dd", "|cffa335ee"
+
+local function ScoreColor(gs, epics)
+    if gs >= PURPLE_FROM or epics >= PURPLE_EPICS then return PURPLE end
+    if gs >= BLUE_FROM then return BLUE end
+    return GRAY
+end
+
+-- links: slot -> item link. Returns GearScore, average item level and the
+-- color for both, or nil if an item isn't loaded yet (unless partial is set:
+-- then it's skipped).
 local function ScoreGear(links, class, partial)
     local items = {}
     for _, slot in ipairs(GEAR_SLOTS) do
@@ -145,7 +163,7 @@ local function ScoreGear(links, class, partial)
     local dualWielding = items[MAIN_HAND] and items[OFF_HAND]
     local hunterWithRanged = class == "HUNTER" and items[RANGED]
 
-    local total, levelSum, count = 0, 0, 0
+    local total, levelSum, count, epics = 0, 0, 0, 0
     for slot, item in pairs(items) do
         local score = ItemScore(item.quality, item.level, item.equipLoc)
         if slot == MAIN_HAND or slot == OFF_HAND then
@@ -163,10 +181,14 @@ local function ScoreGear(links, class, partial)
         total = total + score
         levelSum = levelSum + item.level
         count = count + 1
+        if item.quality == 4 or item.quality == 5 then -- epic or legendary
+            epics = epics + 1
+        end
     end
 
     local averageLevel = count > 0 and floor(levelSum / count) or 0
-    return floor(total), averageLevel
+    total = floor(total)
+    return total, averageLevel, ScoreColor(total, epics)
 end
 
 local function ScoreSelf()
@@ -181,17 +203,18 @@ end
 -- Tooltip
 ---------------------------------------------------------------------------
 
-local results = {}  -- guid -> { gs = number, ilvl = number, time = GetTime() }
+-- guid -> { gs = number, ilvl = number, color = "|cff...", time = GetTime() }
+local results = {}
 
 -- The player the GameTooltip shows right now, and whether our lines are in.
 local shownGUID, shownUnit, linesAdded
 
-local function AddLines(tooltip, gs, ilvl)
+local function AddLines(tooltip, gs, ilvl, color)
     if db.showGS then
-        tooltip:AddLine("GearScore: |cffffffff" .. gs .. "|r", NORMAL_FONT_COLOR:GetRGB())
+        tooltip:AddLine("GearScore: " .. color .. gs .. "|r", NORMAL_FONT_COLOR:GetRGB())
     end
     if db.showILvl then
-        tooltip:AddLine("iLvl: |cffffffff" .. ilvl .. "|r", NORMAL_FONT_COLOR:GetRGB())
+        tooltip:AddLine("iLvl: " .. color .. ilvl .. "|r", NORMAL_FONT_COLOR:GetRGB())
     end
     linesAdded = true
 end
@@ -200,7 +223,7 @@ end
 local function ShowLate(guid)
     if guid ~= shownGUID or linesAdded or not GameTooltip:IsShown() then return end
     local result = results[guid]
-    AddLines(GameTooltip, result.gs, result.ilvl)
+    AddLines(GameTooltip, result.gs, result.ilvl, result.color)
     GameTooltip:Show() -- resize to fit the new lines
 end
 
@@ -264,12 +287,12 @@ local function ReadGear(guid, unit, attempt)
 
     local _, class = UnitClass(unit)
     local function Score(try)
-        local gs, ilvl = ScoreGear(links, class, try >= 15)
+        local gs, ilvl, color = ScoreGear(links, class, try >= 15)
         if not gs then -- items still loading
             C_Timer.After(0.2, function() Score(try + 1) end)
             return
         end
-        results[guid] = { gs = gs, ilvl = ilvl, time = GetTime() }
+        results[guid] = { gs = gs, ilvl = ilvl, color = color, time = GetTime() }
         DoneReading(guid)
         ShowLate(guid)
     end
@@ -335,7 +358,7 @@ local function OnUnitTooltip(tooltip, data)
     end
     local result = results[guid]
     if result then
-        AddLines(tooltip, result.gs, result.ilvl)
+        AddLines(tooltip, result.gs, result.ilvl, result.color)
     end
     if not IsFresh(guid) then
         requester:Show()

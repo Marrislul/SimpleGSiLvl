@@ -1,3 +1,3 @@
-0.0.1
+0.0.2
 
-- First version: GearScore and item level in the tooltip of players, each can be turned off.
+- The numbers now have colors: gray for leveling gear, blue for pre-raid gear, purple for raid epics.
