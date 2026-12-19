@@ -1,3 +1,4 @@
-0.0.2
+0.0.3
 
-- The numbers now have colors: gray for leveling gear, blue for pre-raid gear, purple for raid epics.
+- New color between gray and blue: green for gear from around level 50, before you have your dungeon set.
+- No more "0" when the game doesn't send a player's gear. The lines stay away and the addon asks again later.

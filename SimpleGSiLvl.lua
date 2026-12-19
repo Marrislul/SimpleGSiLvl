@@ -19,6 +19,7 @@ local issecretvalue = issecretvalue or function() return false end
 local floor = math.floor
 
 local REFRESH_AFTER = 60  -- seconds before a kept result gets refreshed
+local RETRY_AFTER = 10    -- seconds before asking again when no gear came back
 local ANSWER_TIMEOUT = 2  -- give up waiting for an inspect answer after this
 local REQUEST_GAP = 0.5   -- at least this long between two inspect requests
 local TICK = 0.1          -- how often a waiting request checks if it may go
@@ -33,9 +34,9 @@ end
 ---------------------------------------------------------------------------
 -- GearScore
 --
--- Based on the original GearScoreLite by Mirrikat45, with a separate curve
--- for epics below item level 100, so the numbers line up with what players
--- know from other GearScore addons today.
+-- Based on the original GearScoreLite by Mirrikat45, with its own curve for
+-- epics, so the numbers line up with what players know from other GearScore
+-- addons today. Only made for Forever's items, which stay below item level 100.
 ---------------------------------------------------------------------------
 
 -- How much each kind of item counts.
@@ -68,30 +69,11 @@ local SLOT_WEIGHT = {
 -- An item scores (itemLevel - offset) / divisor, per quality
 -- (2 = uncommon, 3 = rare, 4 = epic), times its slot weight and SCALE.
 local SCALE = 1.8618
-local LOW_CURVE = {
+local CURVES = {
     [2] = { offset = 8, divisor = 2 },
     [3] = { offset = 0.75, divisor = 1.8 },
-    [4] = { offset = 26, divisor = 1.2 },
+    [4] = { offset = 0.25, divisor = 1.6275 },
 }
-local HIGH_CURVE = {
-    [2] = { offset = 73, divisor = 1 },
-    [3] = { offset = 81.375, divisor = 0.8125 },
-    [4] = { offset = 91.45, divisor = 0.65 },
-}
-local VANILLA_EPIC_CURVE = { offset = 0.25, divisor = 1.6275 }
-
--- Below these item levels an item uses the low curve.
-local LOW_CURVE_UNTIL = { [2] = 138, [3] = 148, [4] = 168 }
-
-local function PickCurve(quality, level)
-    if quality == 4 and level < 100 then
-        return VANILLA_EPIC_CURVE
-    end
-    if level < LOW_CURVE_UNTIL[quality] or level <= 120 then
-        return LOW_CURVE[quality]
-    end
-    return HIGH_CURVE[quality]
-end
 
 local function ItemScore(quality, level, equipLoc)
     local weight = SLOT_WEIGHT[equipLoc]
@@ -102,12 +84,10 @@ local function ItemScore(quality, level, equipLoc)
         quality, factor = 4, 1.3
     elseif quality <= 1 then    -- poor and common items barely count
         quality, factor = 2, 0.005
-    elseif quality == 7 then    -- heirloom: counts like a rare
-        quality = 3
     end
-    if quality < 2 or quality > 4 then return 0 end
+    local curve = CURVES[quality]
+    if not curve then return 0 end
 
-    local curve = PickCurve(quality, level)
     local score = floor((level - curve.offset) / curve.divisor * weight * SCALE * factor)
     return score > 0 and score or 0
 end
@@ -127,20 +107,24 @@ local function ItemFacts(link)
     return { quality = quality, level = level or 0, equipLoc = equipLoc }
 end
 
--- The numbers are colored like items: gray, blue or purple.
+-- The numbers are colored like items: gray, green, blue or purple.
+-- Green starts where a full set of level 50 greens ends up, with a bit of room for
+-- empty slots.
 -- Blue starts where a full set of item level 55 dungeon blues ends up.
 -- Purple starts about halfway between the best gear from before the raids and
 -- a full set from the first raids. Low-level epics never score that high, so
 -- wearing enough epics gives purple too.
+local GREEN_FROM = 500
 local BLUE_FROM = 680
 local PURPLE_FROM = 850
 local PURPLE_EPICS = 8
 
-local GRAY, BLUE, PURPLE = "|cff9d9d9d", "|cff0070dd", "|cffa335ee"
+local GRAY, GREEN, BLUE, PURPLE = "|cff9d9d9d", "|cff1eff00", "|cff0070dd", "|cffa335ee"
 
 local function ScoreColor(gs, epics)
     if gs >= PURPLE_FROM or epics >= PURPLE_EPICS then return PURPLE end
     if gs >= BLUE_FROM then return BLUE end
+    if gs >= GREEN_FROM then return GREEN end
     return GRAY
 end
 
@@ -160,21 +144,14 @@ local function ScoreGear(links, class, partial)
         end
     end
 
-    local dualWielding = items[MAIN_HAND] and items[OFF_HAND]
     local hunterWithRanged = class == "HUNTER" and items[RANGED]
 
     local total, levelSum, count, epics = 0, 0, 0, 0
     for slot, item in pairs(items) do
         local score = ItemScore(item.quality, item.level, item.equipLoc)
-        if slot == MAIN_HAND or slot == OFF_HAND then
-            -- a two-hander next to an off-hand (Titan's Grip) counts half
-            if dualWielding and item.equipLoc == "INVTYPE_2HWEAPON" then
-                score = score * 0.5
-            end
+        if hunterWithRanged and (slot == MAIN_HAND or slot == OFF_HAND) then
             -- for hunters the ranged weapon is the real weapon
-            if hunterWithRanged then
-                score = score * 0.3164
-            end
+            score = score * 0.3164
         elseif slot == RANGED and class == "HUNTER" then
             score = score * 5.3224
         end
@@ -204,6 +181,7 @@ end
 ---------------------------------------------------------------------------
 
 -- guid -> { gs = number, ilvl = number, color = "|cff...", time = GetTime() }
+-- Without gs, the player's gear never came in.
 local results = {}
 
 -- The player the GameTooltip shows right now, and whether our lines are in.
@@ -285,6 +263,14 @@ local function ReadGear(guid, unit, attempt)
         return
     end
 
+    -- Still nothing: show no lines (or the last known values) instead of zeros.
+    if not any then
+        results[guid] = results[guid] or {}
+        results[guid].time = GetTime() - REFRESH_AFTER + RETRY_AFTER
+        DoneReading(guid)
+        return
+    end
+
     local _, class = UnitClass(unit)
     local function Score(try)
         local gs, ilvl, color = ScoreGear(links, class, try >= 15)
@@ -357,7 +343,7 @@ local function OnUnitTooltip(tooltip, data)
         return
     end
     local result = results[guid]
-    if result then
+    if result and result.gs then
         AddLines(tooltip, result.gs, result.ilvl, result.color)
     end
     if not IsFresh(guid) then
